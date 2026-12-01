@@ -263,6 +263,29 @@ class CausalFFNTestWorker:
     def causal_ffn_batches(self):
         return self.model_runner.last_layer_ffn_pruner.batches
 
+    def ffn_graph_variants(self):
+        wrapper = self.model_runner.cudagraph_manager.breakable_cg_runner
+        return len(wrapper.entries)
+
+    def record_moe_input_rows(self):
+        layer = self.model_runner.get_model().language_model.model.layers[-1]
+        self.moe_rows = []
+
+        def record_attention(module, args, kwargs):
+            self.attention_rows = kwargs["hidden_states"].shape[0]
+
+        def record(module, args):
+            indices = current_last_layer_ffn_indices()
+            selected = None if indices is None else indices.numel()
+            self.moe_rows.append((self.attention_rows, args[0].shape[0], selected))
+
+        layer.self_attn.register_forward_pre_hook(record_attention, with_kwargs=True)
+        layer.mlp.register_forward_pre_hook(record)
+
+    def take_moe_input_rows(self):
+        rows, self.moe_rows = self.moe_rows, []
+        return rows
+
 
 @pytest.mark.parametrize(
     "model_name", ["Qwen/Qwen2.5-0.5B-Instruct", "meta-llama/Llama-3.2-1B-Instruct"]
@@ -297,6 +320,77 @@ def test_transformers_causal_mixin_prunes_in_generation(
             outputs.append(runner.generate_greedy_logprobs(prompts, 8, 5))
             batches = runner.llm.collective_rpc("causal_ffn_batches")
             assert all((count > 0) == enabled for count in batches)
+    check_logprobs_close(
+        outputs_0_lst=outputs[0],
+        outputs_1_lst=outputs[1],
+        name_0="original",
+        name_1="pruned",
+    )
+
+
+def _small_qwen35_moe(config):
+    text = config.get_text_config()
+    text.num_hidden_layers = 2
+    text.layer_types = ["linear_attention", "full_attention"]
+    text.num_experts = 8
+    text.num_experts_per_tok = 2
+    return config
+
+
+@pytest.mark.parametrize("graph", [False, True])
+def test_native_qwen35_moe_prefill_rows(vllm_runner, monkeypatch, graph):
+    from tests.models.utils import check_logprobs_close
+    from vllm.transformers_utils.utils import maybe_model_redirect
+
+    model = maybe_model_redirect("Qwen/Qwen3.5-35B-A3B")
+    monkeypatch.setenv("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
+    prompts = ["The capital of France is", "The tallest mountain on Earth is called"]
+    outputs = []
+    for flag in ("0", "1"):
+        monkeypatch.setenv("VLLM_ENABLE_LAST_LAYER_FFN_PRUNING", flag)
+        with vllm_runner(
+            model,
+            language_model_only=True,
+            dtype="bfloat16",
+            load_format="dummy",
+            hf_overrides=_small_qwen35_moe,
+            max_model_len=128,
+            max_num_seqs=2,
+            kv_cache_memory_bytes=128 * 1024**2,
+            gpu_memory_utilization=0.50,
+            enable_prefix_caching=False,
+            enforce_eager=not graph,
+            compilation_config={
+                "mode": 0,
+                "cudagraph_mode": "PIECEWISE" if graph else "NONE",
+                "prefill_cudagraph_capture_token_sizes": [1, 2, 32] if graph else None,
+            },
+            seed=17,
+            worker_extension_cls=f"{__name__}.CausalFFNTestWorker",
+        ) as runner:
+            rpc = runner.llm.collective_rpc
+            if graph:
+                variants = rpc("ffn_graph_variants")
+            else:
+                rpc("record_moe_input_rows")
+            outputs.append(runner.generate_greedy_logprobs(prompts, 3, 5))
+            (before,) = rpc("causal_ffn_batches")
+            assert (before > 0) == (flag == "1")
+            if not graph:
+                (rows,) = rpc("take_moe_input_rows")
+                assert any(n > m for n, m, _ in rows) == (flag == "1")
+                assert all(
+                    m == (n if selected is None else selected)
+                    for n, m, selected in rows
+                )
+            runner.generate_greedy_logprobs(prompts, 1, 1, num_prompt_logprobs=1)
+            assert rpc("causal_ffn_batches") == [before]
+            if graph:
+                assert rpc("ffn_graph_variants") == variants
+            else:
+                (rows,) = rpc("take_moe_input_rows")
+                assert all(n == m and selected is None for n, m, selected in rows)
+
     check_logprobs_close(
         outputs_0_lst=outputs[0],
         outputs_1_lst=outputs[1],

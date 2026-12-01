@@ -11,6 +11,7 @@ import vllm.envs as envs
 from vllm.compilation.breakable_cudagraph import BreakableCUDAGraphWrapper
 from vllm.config.compilation import CompilationMode, CUDAGraphMode
 from vllm.distributed.parallel_state import graph_capture
+from vllm.forward_context import BatchDescriptor
 from vllm.logger import init_logger
 from vllm.model_executor.layers.last_layer_ffn import current_last_layer_ffn_indices
 
@@ -47,12 +48,13 @@ class LastLayerFFNPruner:
         self.skipped_rows = 0
 
     def _supported(self, runner: "GPUModelRunner") -> bool:
+        if not self.enabled:
+            return False
         config = runner.vllm_config
         parallel = config.parallel_config
         mm_config = config.model_config.multimodal_config
         return not (
-            not self.enabled
-            or not runner.is_last_pp_rank
+            not runner.is_last_pp_rank
             or torch.version.cuda is None
             or not getattr(runner.model, "supports_last_layer_ffn_pruning", False)
             or runner.is_pooling_model
@@ -91,8 +93,7 @@ class LastLayerFFNPruner:
 
     def prepare(self, runner: "GPUModelRunner", batch, descriptor, dummy, ubatch):
         if (
-            not self.enabled
-            or dummy
+            dummy
             or ubatch is not None
             or not self._supported(runner)
             or batch.pcp is not None
@@ -103,10 +104,6 @@ class LastLayerFFNPruner:
                 and (
                     runner.cudagraph_manager is None
                     or not runner.cudagraph_manager.use_breakable_cg
-                    or (
-                        runner.model_config.is_moe
-                        and batch.num_reqs not in MOE_GRAPH_ROWS
-                    )
                 )
             )
             or batch.num_reqs > 16
@@ -116,6 +113,14 @@ class LastLayerFFNPruner:
             or batch.logits_indices.numel() != batch.num_reqs
         ):
             return None
+        if descriptor.cg_mode == CUDAGraphMode.PIECEWISE and runner.model_config.is_moe:
+            wrapper = runner.cudagraph_manager.breakable_cg_runner
+            key = BatchDescriptor(
+                num_tokens=descriptor.num_tokens,
+                num_active_loras=descriptor.num_active_loras,
+            )
+            if wrapper is None or (key, batch.num_reqs) not in wrapper.entries:
+                return None
         prompt = runner.prompt_logprobs_worker
         if prompt is not None and (
             np.any(prompt.uses_prompt_logprobs[batch.idx_mapping_np])
