@@ -1,0 +1,46 @@
+{
+  "changes": [
+    {
+      "added": {
+        "321": {
+          "decoded_token": " and",
+          "logprob": -6.536265850067139,
+          "rank": 19
+        }
+      },
+      "mode": "inline",
+      "position": 218,
+      "prompt": 2,
+      "removed": {
+        "264": {
+          "decoded_token": " a",
+          "logprob": -6.5357537269592285,
+          "rank": 20
+        }
+      }
+    },
+    {
+      "added": {
+        "321": {
+          "decoded_token": " and",
+          "logprob": -6.536265850067139,
+          "rank": 19
+        }
+      },
+      "mode": "hoist",
+      "position": 218,
+      "prompt": 2,
+      "removed": {
+        "264": {
+          "decoded_token": " a",
+          "logprob": -6.5357537269592285,
+          "rank": 20
+        }
+      }
+    }
+  ],
+  "checked_rows": {
+    "hoist": 6138,
+    "inline": 6138
+  }
+}

@@ -4,6 +4,8 @@
 
 在这条联合裁剪路径上继续融合 router、experts、final norm 和 LM head 的结果见 [A100 末层融合组合实测](fusion/README.md)。
 
+关闭 QKV/MoE 裁剪，保留全部 248,320 个 logits 并接入原生 sampler 的结果见[全词表输出头端到端对比](dense_head/README.md)。
+
 ## 端到端结果
 
 - Graph 的 21 个工作点中，联合方案比基线快 17 个，比仅 MoE 快 16 个。相对仅 MoE 的 TTFT 变化中位数为 -0.66%，有 14 个工作点的三轮都更快。每个工作点在这里等权。
