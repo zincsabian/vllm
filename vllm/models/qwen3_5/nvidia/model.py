@@ -37,6 +37,7 @@ from transformers import (
     Qwen3_5TextConfig,
 )
 
+import vllm.envs as envs
 from vllm.config import MultiModalConfig, VllmConfig
 from vllm.distributed import (
     get_pp_group,
@@ -45,6 +46,7 @@ from vllm.distributed import (
     tensor_model_parallel_all_reduce,
 )
 from vllm.logger import init_logger
+from vllm.models.qwen3_5.nvidia.ops.selected_attention import selected_attention
 from vllm.model_executor.layers.fused_allreduce_gemma_rms_norm import (
     flashinfer_trtllm_fused_allreduce_norm,
     fused_allreduce_gemma_rms_norm,
@@ -353,6 +355,30 @@ class Qwen3_5DecoderLayer(Qwen3NextDecoderLayer):
         else:
             raise ValueError(f"Invalid layer_type {self.layer_type}")
 
+        self.use_selected_attention = (
+            self.is_last_moe_layer
+            and envs.VLLM_ENABLE_LAST_LAYER_QKV_PRUNING
+            and layer_type == "full_attention"
+            and get_tensor_model_parallel_world_size() == 1
+            and current_platform.is_device_capability(80)
+            and model_config.dtype == torch.bfloat16
+            and quant_config is None
+            and (config.hidden_size, self.self_attn.q_size, self.self_attn.kv_size)
+            == (2048, 4096, 512)
+            and self.self_attn.attn_output_gate
+            and self.self_attn.qkv_proj.bias is None
+            and self.self_attn.use_fused_qk_norm_rope_gate
+            and self.self_attn.attn.attn_backend.get_name() == "FLASH_ATTN"
+            and self.self_attn.attn.impl.vllm_flash_attn_version == 2
+            and self.self_attn.attn.kv_cache_dtype in ("auto", "bfloat16")
+            and not envs.VLLM_BATCH_INVARIANT
+        )
+        if self.use_selected_attention:
+            self.register_buffer(
+                "selected_query_offsets", torch.arange(17, dtype=torch.int32),
+                persistent=False,
+            )
+
         if config.model_type == "qwen3_5_moe_text":
             self.mlp = Qwen3NextSparseMoeBlock(
                 vllm_config=vllm_config,
@@ -442,7 +468,14 @@ class Qwen3_5DecoderLayer(Qwen3NextDecoderLayer):
             in_proj,
             write_y=is_gdn,
         )
-        if is_gdn:
+        indices = current_last_layer_ffn_indices() if self.is_last_moe_layer else None
+        use_selected = self.use_selected_attention and indices is not None
+        if use_selected:
+            hidden_states = selected_attention(
+                self.self_attn, hidden_states if in_proj_input is None else in_proj_input,
+                positions, indices, self.selected_query_offsets,
+            )
+        elif is_gdn:
             hidden_states = self.linear_attn.forward_cuda(
                 hidden_states, qkvz_input=in_proj_input
             )
@@ -462,11 +495,9 @@ class Qwen3_5DecoderLayer(Qwen3NextDecoderLayer):
                     self.attn_layer_scale.to(hidden_states.dtype) + 1
                 )
 
-        if (
-            self.is_last_moe_layer
-            and (indices := current_last_layer_ffn_indices()) is not None
-        ):
-            hidden_states = hidden_states.index_select(0, indices)
+        if indices is not None:
+            if not use_selected:
+                hidden_states = hidden_states.index_select(0, indices)
             residual = residual.index_select(0, indices)
         # The MoE router needs the unquantized activation.
         gate_up = self.mlp.gate_up_proj if isinstance(self.mlp, Qwen3NextMLP) else None

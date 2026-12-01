@@ -24,6 +24,7 @@ def _fused_qk_rmsnorm_rope_gate_kernel(
     k_weight_ptr,
     cos_sin_cache_ptr,
     positions_ptr,
+    q_indices_ptr,
     q_gate_stride_t,
     k_stride_t,
     q_out_stride_t,
@@ -42,6 +43,8 @@ def _fused_qk_rmsnorm_rope_gate_kernel(
     INPUT_DTYPE: tl.constexpr,
     HEAD_BLOCK: tl.constexpr,
     ROT_HALF_BLOCK: tl.constexpr,
+    Q_ROWS: tl.constexpr,
+    SELECTED_Q: tl.constexpr,
     HAS_PASS: tl.constexpr,
     HAS_MROPE: tl.constexpr,
     MROPE_SECTION_H: tl.constexpr,
@@ -49,9 +52,23 @@ def _fused_qk_rmsnorm_rope_gate_kernel(
 ):
     # int64 so that token * stride does not overflow int32 for large batches.
     token = tl.program_id(0).to(tl.int64)
-    head = tl.program_id(1)
-    is_k = head >= num_q_heads
-    local_head = tl.where(is_k, head - num_q_heads, head)
+    if SELECTED_Q:
+        # Compact launch: M * Q_heads plus N * KV_heads.
+        q_programs = Q_ROWS * num_q_heads
+        is_k = token >= q_programs
+        if is_k:
+            local_head = (token - q_programs) % num_kv_heads
+            token = (token - q_programs) // num_kv_heads
+            pos_row = token
+        else:
+            local_head = token % num_q_heads
+            token = token // num_q_heads
+            pos_row = tl.load(q_indices_ptr + token)
+    else:
+        head = tl.program_id(1)
+        is_k = head >= num_q_heads
+        local_head = tl.where(is_k, head - num_q_heads, head)
+        pos_row = token
 
     if is_k:
         in_base = k_ptr + token * k_stride_t + local_head * head_dim
@@ -100,13 +117,13 @@ def _fused_qk_rmsnorm_rope_gate_kernel(
     x_rot2 = (x_rot2 * inv_rms * w_rot2).to(INPUT_DTYPE).to(tl.float32)
 
     # Always use int64 for positions to avoid overflow in address computation.
-    pos_t = tl.load(positions_ptr + token * positions_stride_t).to(tl.int64)
+    pos_t = tl.load(positions_ptr + pos_row * positions_stride_t).to(tl.int64)
     if HAS_MROPE:
         pos_h = tl.load(
-            positions_ptr + positions_stride_m + token * positions_stride_t
+            positions_ptr + positions_stride_m + pos_row * positions_stride_t
         ).to(tl.int64)
         pos_w = tl.load(
-            positions_ptr + 2 * positions_stride_m + token * positions_stride_t
+            positions_ptr + 2 * positions_stride_m + pos_row * positions_stride_t
         ).to(tl.int64)
         is_h = (rot_offs % 3 == 1) & (rot_offs < 3 * MROPE_SECTION_H)
         is_w = (rot_offs % 3 == 2) & (rot_offs < 3 * MROPE_SECTION_W)
@@ -150,6 +167,7 @@ def fused_qk_rmsnorm_rope_gate(
     rotary_dim: int,
     mrope_section: list[int] | tuple[int, int, int] | None = None,
     norm_beta: float = 0.0,
+    selected_q_rows: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Fused split + QK-RMSNorm + (partial) RoPE + gate copy for Qwen attn.
 
@@ -166,6 +184,7 @@ def fused_qk_rmsnorm_rope_gate(
         head_dim: per-head dimension
         rotary_dim: rotary dimension; must be even and <= head_dim
         mrope_section: interleaved T/H/W frequency counts for 2D positions
+        selected_q_rows: optional packed row indices for compact Q/gate inputs.
         norm_beta: scalar added to the RMSNorm weight
 
     Returns:
@@ -195,10 +214,10 @@ def fused_qk_rmsnorm_rope_gate(
 
     if positions.ndim not in (1, 2):
         raise ValueError(f"positions must be 1D or 2D, got shape={positions.shape}")
-    if positions.shape[-1] != q_gate.shape[0]:
+    if positions.shape[-1] != k.shape[0]:
         raise ValueError(
-            "positions token dimension must match q_gate, "
-            f"got {positions.shape[-1]} and {q_gate.shape[0]}"
+            "positions token dimension must match k, "
+            f"got {positions.shape[-1]} and {k.shape[0]}"
         )
 
     has_mrope = positions.ndim == 2
@@ -226,14 +245,19 @@ def fused_qk_rmsnorm_rope_gate(
         positions_stride_t = positions.stride(0)
 
     n_tokens = q_gate.shape[0]
+    if selected_q_rows is None:
+        if k.shape[0] != n_tokens:
+            raise ValueError("Q and K row counts must match without selected_q_rows")
+    elif selected_q_rows.shape != (n_tokens,):
+        raise ValueError("selected_q_rows must contain one index per Q row")
     q_out = torch.empty(
         (n_tokens, num_q_heads * head_dim), dtype=q_gate.dtype, device=q_gate.device
     )
     k_out = torch.empty(
-        (n_tokens, num_kv_heads * head_dim), dtype=k.dtype, device=k.device
+        (k.shape[0], num_kv_heads * head_dim), dtype=k.dtype, device=k.device
     )
     gate_out = torch.empty_like(q_out)
-    if n_tokens == 0:
+    if n_tokens == 0 and k.shape[0] == 0:
         return q_out, k_out, gate_out
 
     half_rotary = rotary_dim // 2
@@ -242,6 +266,8 @@ def fused_qk_rmsnorm_rope_gate(
     num_warps = max(1, head_block // 64)
 
     grid = (n_tokens, num_q_heads + num_kv_heads)
+    if selected_q_rows is not None:
+        grid = (n_tokens * num_q_heads + k.shape[0] * num_kv_heads,)
     _fused_qk_rmsnorm_rope_gate_kernel[grid](
         q_gate,
         k,
@@ -252,6 +278,7 @@ def fused_qk_rmsnorm_rope_gate(
         k_weight,
         cos_sin_cache,
         positions,
+        selected_q_rows,
         q_gate.stride(0),
         k.stride(0),
         q_out.stride(0),
@@ -270,6 +297,8 @@ def fused_qk_rmsnorm_rope_gate(
         INPUT_DTYPE=tl.bfloat16 if q_gate.dtype == torch.bfloat16 else tl.float16,
         HEAD_BLOCK=head_block,
         ROT_HALF_BLOCK=rot_half_block,
+        Q_ROWS=n_tokens if selected_q_rows is not None else 0,
+        SELECTED_Q=selected_q_rows is not None,
         HAS_PASS=rotary_dim < head_dim,
         HAS_MROPE=has_mrope,
         MROPE_SECTION_H=mrope_section_h,
