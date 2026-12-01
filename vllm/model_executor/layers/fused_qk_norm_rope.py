@@ -25,6 +25,7 @@ def _fused_qk_rmsnorm_rope_gate_kernel(
     cos_sin_cache_ptr,
     positions_ptr,
     q_indices_ptr,
+    q_indices_stride,
     q_gate_stride_t,
     k_stride_t,
     q_out_stride_t,
@@ -63,7 +64,7 @@ def _fused_qk_rmsnorm_rope_gate_kernel(
         else:
             local_head = token % num_q_heads
             token = token // num_q_heads
-            pos_row = tl.load(q_indices_ptr + token)
+            pos_row = tl.load(q_indices_ptr + token * q_indices_stride)
     else:
         head = tl.program_id(1)
         is_k = head >= num_q_heads
@@ -250,6 +251,11 @@ def fused_qk_rmsnorm_rope_gate(
             raise ValueError("Q and K row counts must match without selected_q_rows")
     elif selected_q_rows.shape != (n_tokens,):
         raise ValueError("selected_q_rows must contain one index per Q row")
+    if selected_q_rows is not None and (
+        selected_q_rows.dtype not in (torch.int32, torch.int64)
+        or selected_q_rows.device != q_gate.device
+    ):
+        raise ValueError("selected_q_rows must be integer indices on the Q device")
     q_out = torch.empty(
         (n_tokens, num_q_heads * head_dim), dtype=q_gate.dtype, device=q_gate.device
     )
@@ -279,6 +285,7 @@ def fused_qk_rmsnorm_rope_gate(
         cos_sin_cache,
         positions,
         selected_q_rows,
+        selected_q_rows.stride(0) if selected_q_rows is not None else 0,
         q_gate.stride(0),
         k.stride(0),
         q_out.stride(0),

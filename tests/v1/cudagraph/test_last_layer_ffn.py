@@ -272,15 +272,32 @@ class CausalFFNTestWorker:
         self.moe_rows = []
 
         def record_attention(module, args, kwargs):
-            self.attention_rows = kwargs["hidden_states"].shape[0]
+            self.attention_rows = (args[0] if args else kwargs["hidden_states"]).shape[
+                0
+            ]
 
         def record(module, args):
             indices = current_last_layer_ffn_indices()
             selected = None if indices is None else indices.numel()
             self.moe_rows.append((self.attention_rows, args[0].shape[0], selected))
 
-        layer.self_attn.register_forward_pre_hook(record_attention, with_kwargs=True)
+        layer.register_forward_pre_hook(record_attention, with_kwargs=True)
         layer.mlp.register_forward_pre_hook(record)
+
+    def record_attention_rows(self):
+        attn = self.model_runner.get_model().language_model.model.layers[-1].self_attn
+        self.qk_rows = []
+        forward = attn.attn.impl.forward
+
+        def record(layer, query, key, value, *args, **kwargs):
+            self.qk_rows.append((query.shape[0], key.shape[0]))
+            return forward(layer, query, key, value, *args, **kwargs)
+
+        attn.attn.impl.forward = record
+
+    def take_attention_rows(self):
+        rows, self.qk_rows = self.qk_rows, []
+        return rows
 
     def take_moe_input_rows(self):
         rows, self.moe_rows = self.moe_rows, []
@@ -340,13 +357,18 @@ def _small_qwen35_moe(config):
 @pytest.mark.parametrize("graph", [False, True])
 def test_native_qwen35_moe_prefill_rows(vllm_runner, monkeypatch, graph):
     from tests.models.utils import check_logprobs_close
+    from vllm.platforms import current_platform
     from vllm.transformers_utils.utils import maybe_model_redirect
 
     model = maybe_model_redirect("Qwen/Qwen3.5-35B-A3B")
     monkeypatch.setenv("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
     prompts = ["The capital of France is", "The tallest mountain on Earth is called"]
     outputs = []
-    for flag in ("0", "1"):
+    modes = [("0", "0"), ("1", "0")]
+    if current_platform.is_device_capability(80):
+        modes.append(("1", "1"))
+    for flag, qkv_flag in modes:
+        monkeypatch.setenv("VLLM_ENABLE_LAST_LAYER_QKV_PRUNING", qkv_flag)
         monkeypatch.setenv("VLLM_ENABLE_LAST_LAYER_FFN_PRUNING", flag)
         with vllm_runner(
             model,
@@ -369,11 +391,14 @@ def test_native_qwen35_moe_prefill_rows(vllm_runner, monkeypatch, graph):
             worker_extension_cls=f"{__name__}.CausalFFNTestWorker",
         ) as runner:
             rpc = runner.llm.collective_rpc
+            rpc("record_attention_rows")
             if graph:
                 variants = rpc("ffn_graph_variants")
             else:
                 rpc("record_moe_input_rows")
             outputs.append(runner.generate_greedy_logprobs(prompts, 3, 5))
+            (qk_rows,) = rpc("take_attention_rows")
+            assert any(q < k for q, k in qk_rows) == (qkv_flag == "1")
             (before,) = rpc("causal_ffn_batches")
             assert (before > 0) == (flag == "1")
             if not graph:
@@ -385,15 +410,18 @@ def test_native_qwen35_moe_prefill_rows(vllm_runner, monkeypatch, graph):
                 )
             runner.generate_greedy_logprobs(prompts, 1, 1, num_prompt_logprobs=1)
             assert rpc("causal_ffn_batches") == [before]
+            (qk_rows,) = rpc("take_attention_rows")
+            assert all(q == k for q, k in qk_rows)
             if graph:
                 assert rpc("ffn_graph_variants") == variants
             else:
                 (rows,) = rpc("take_moe_input_rows")
                 assert all(n == m and selected is None for n, m, selected in rows)
 
-    check_logprobs_close(
-        outputs_0_lst=outputs[0],
-        outputs_1_lst=outputs[1],
-        name_0="original",
-        name_1="pruned",
-    )
+    for output in outputs[1:]:
+        check_logprobs_close(
+            outputs_0_lst=outputs[0],
+            outputs_1_lst=output,
+            name_0="original",
+            name_1="pruned",
+        )

@@ -27,3 +27,13 @@ startup captures eligible combinations of prefill token count and 1, 2, 4, 8,
 or 16 output rows on dummy data. A matching graph reads the current packed
 indices from a persistent device buffer. Other output counts use the original
 prefill graph. Dense models use the existing side-stream capture path.
+
+For the NVIDIA Qwen3.5-35B-A3B BF16 text model, additionally setting
+`VLLM_ENABLE_LAST_LAYER_QKV_PRUNING=1` enables experimental last-layer attention
+pruning on SM80 with TP1 and FlashAttention 2. A grouped projection computes
+K/V for every packed input row and Q/gate for the selected rows. Each query
+uses its original RoPE position and reads the full visible KV prefix for its
+request. Output projection, residual selection and MoE use the same selected
+rows. This path uses the existing FFN pruning eligibility and graph variants.
+The changed GEMM and attention reduction order can affect BF16 values and
+greedy generation at small logit margins.

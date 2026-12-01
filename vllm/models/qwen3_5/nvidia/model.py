@@ -46,7 +46,6 @@ from vllm.distributed import (
     tensor_model_parallel_all_reduce,
 )
 from vllm.logger import init_logger
-from vllm.models.qwen3_5.nvidia.ops.selected_attention import selected_attention
 from vllm.model_executor.layers.fused_allreduce_gemma_rms_norm import (
     flashinfer_trtllm_fused_allreduce_norm,
     fused_allreduce_gemma_rms_norm,
@@ -127,6 +126,7 @@ from vllm.model_executor.models.utils import (
     sequence_parallel_chunk,
 )
 from vllm.model_executor.utils import set_weight_attrs
+from vllm.models.qwen3_5.nvidia.ops.selected_attention import selected_attention
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.multimodal.inputs import MultiModalFeatureSpec
 from vllm.platforms import current_platform
@@ -375,7 +375,8 @@ class Qwen3_5DecoderLayer(Qwen3NextDecoderLayer):
         )
         if self.use_selected_attention:
             self.register_buffer(
-                "selected_query_offsets", torch.arange(17, dtype=torch.int32),
+                "selected_query_offsets",
+                torch.arange(17, dtype=torch.int32),
                 persistent=False,
             )
 
@@ -472,8 +473,11 @@ class Qwen3_5DecoderLayer(Qwen3NextDecoderLayer):
         use_selected = self.use_selected_attention and indices is not None
         if use_selected:
             hidden_states = selected_attention(
-                self.self_attn, hidden_states if in_proj_input is None else in_proj_input,
-                positions, indices, self.selected_query_offsets,
+                self.self_attn,
+                hidden_states if in_proj_input is None else in_proj_input,
+                positions,
+                indices,
+                self.selected_query_offsets,
             )
         elif is_gdn:
             hidden_states = self.linear_attn.forward_cuda(

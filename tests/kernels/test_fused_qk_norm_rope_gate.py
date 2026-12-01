@@ -119,6 +119,29 @@ def test_fused_qk_norm_rope_gate_matches_reference(
     torch.testing.assert_close(k_out, k_ref, atol=1e-2, rtol=1e-2)
     torch.testing.assert_close(gate_out, gate_ref, atol=0, rtol=0)
 
+    # A compact Q/gate must rotate at its original positions. All K rows are
+    # used by the KV cache, including rows that have no selected query.
+    rows = torch.arange(num_tokens - 1, -1, -1, device=device)[::2]
+    q_selected, k_all, gate_selected = fused_qk_rmsnorm_rope_gate(
+        q_gate[rows],
+        k,
+        q_norm.weight,
+        k_norm.weight,
+        rope.cos_sin_cache,
+        positions,
+        RMS_NORM_EPS,
+        num_q_heads,
+        num_kv_heads,
+        HEAD_DIM,
+        ROTARY_DIM,
+        mrope_section=mrope_section,
+        norm_beta=1.0,
+        selected_q_rows=rows,
+    )
+    torch.testing.assert_close(q_selected, q_out[rows], atol=0, rtol=0)
+    torch.testing.assert_close(gate_selected, gate_out[rows], atol=0, rtol=0)
+    torch.testing.assert_close(k_all, k_out, atol=0, rtol=0)
+
 
 @pytest.mark.skipif(
     not (current_platform.is_cuda_alike() or current_platform.is_xpu()),

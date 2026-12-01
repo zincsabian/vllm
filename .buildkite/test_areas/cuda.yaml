@@ -84,5 +84,7 @@ steps:
   - vllm/model_executor/models/transformers/
   - vllm/model_executor/models/qwen3.py
   - vllm/models/qwen3_5/nvidia/model.py
+  - vllm/models/qwen3_5/nvidia/ops/selected_attention.py
+  - vllm/model_executor/layers/fused_qk_norm_rope.py
   commands:
     - pytest -v -s v1/cudagraph/test_last_layer_ffn.py
