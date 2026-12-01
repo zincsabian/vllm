@@ -1,0 +1,3 @@
+.venv/bin/python -m pytest -q tests/v1/cudagraph/test_last_layer_ffn.py tests/kernels/test_fused_qk_norm_rope_gate.py -k 'not Llama-3.2-1B-Instruct'
+
+18 passed, 1 deselected, 17 warnings in 190.92s (0:03:10)

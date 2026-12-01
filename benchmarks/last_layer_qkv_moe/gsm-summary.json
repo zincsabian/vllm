@@ -1,0 +1,49 @@
+{
+  "baseline": {
+    "strict": 0.90625,
+    "flexible": 0.90625,
+    "samples": {
+      "original": 1319,
+      "effective": 32
+    },
+    "few_shot": 5,
+    "model_args": {
+      "pretrained": "/model",
+      "dtype": "bfloat16",
+      "language_model_only": true,
+      "enforce_eager": true,
+      "tensor_parallel_size": 1,
+      "max_model_len": 4096,
+      "max_num_seqs": 8,
+      "max_num_batched_tokens": 4096,
+      "kv_cache_memory_bytes": 3221225472,
+      "enable_prefix_caching": false
+    }
+  },
+  "joint": {
+    "strict": 0.90625,
+    "flexible": 0.90625,
+    "samples": {
+      "original": 1319,
+      "effective": 32
+    },
+    "few_shot": 5,
+    "model_args": {
+      "pretrained": "/model",
+      "dtype": "bfloat16",
+      "language_model_only": true,
+      "enforce_eager": true,
+      "tensor_parallel_size": 1,
+      "max_model_len": 4096,
+      "max_num_seqs": 8,
+      "max_num_batched_tokens": 4096,
+      "kv_cache_memory_bytes": 3221225472,
+      "enable_prefix_caching": false
+    }
+  },
+  "paired": {
+    "exact_match": 32,
+    "filtered_resps": 32,
+    "resps": 32
+  }
+}

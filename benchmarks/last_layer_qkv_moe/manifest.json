@@ -1,0 +1,73 @@
+{
+  "model": "Qwen/Qwen3.5-35B-A3B",
+  "date": "2026-12-01",
+  "hardware": "NVIDIA A100-SXM4-80GB",
+  "precision": "bfloat16",
+  "tensor_parallel_size": 1,
+  "data_parallel_size": 1,
+  "expert_parallel": false,
+  "attention_backend": "FlashAttention 2",
+  "max_model_len": 4128,
+  "max_num_batched_tokens": 2048,
+  "max_num_seqs": 16,
+  "output_tokens": 1,
+  "prefix_cache": false,
+  "driver": "535.129.03",
+  "pytorch": "2.14.0+cu130",
+  "triton": "3.8.0",
+  "performance_commit": "b98e7687ca85f85199a2164925516ec4be968d25",
+  "verification_commit": "2515672d540f2b265f80c18e1f2cd4d20d67cb22",
+  "source_branch": "https://github.com/zincsabian/vllm/tree/feat/last-layer-attention-pruning",
+  "per_cell_warmup": 32,
+  "measured_per_round": 256,
+  "rounds": 3,
+  "round_order": [
+    [
+      "baseline",
+      "moe",
+      "joint"
+    ],
+    [
+      "moe",
+      "joint",
+      "baseline"
+    ],
+    [
+      "joint",
+      "baseline",
+      "moe"
+    ]
+  ],
+  "local_reference": "http/{group}/{round}/{variant}/{arm}-{input_length}-{concurrency}-1-0.json",
+  "gpu_group_assignment": {
+    "Eshort": {
+      "gpu": 1,
+      "cells": "128/1 128/4 128/8 128/16 256/1 256/4 256/8 256/16"
+    },
+    "Gshort": {
+      "gpu": 2,
+      "cells": "128/1 128/4 128/8 128/16 256/1 256/4 256/8 256/16"
+    },
+    "Emid": {
+      "gpu": 3,
+      "cells": "512/1 512/4 512/8 512/16 768/1 768/4 1024/1 1024/4"
+    },
+    "Gmid": {
+      "gpu": 5,
+      "cells": "512/1 512/4 512/8 512/16 768/1 768/4 1024/1 1024/4"
+    },
+    "Elong": {
+      "gpu": 6,
+      "cells": "2048/1 2048/4 2048/8 2048/16 4096/4"
+    },
+    "Glong": {
+      "gpu": 7,
+      "cells": "2048/1 2048/4 2048/8 2048/16 4096/4"
+    }
+  },
+  "config_sha256": "5e4d7f74fec2f360eb9cfbfcd6ec0c4c76e684d3a11caaed259d9fd9bfbc7944",
+  "weights_index_sha256": "d8d0b7ca4e61ae107e3e87a3ff21136b3ac7c789e64bb24267227ca804e04205",
+  "layers": 40,
+  "experts": 256,
+  "experts_per_token": 8
+}

@@ -1,0 +1,44 @@
+{
+  "eager": {
+    "steps": 16,
+    "hidden_elements": 47104,
+    "max_abs_hidden_delta": 0.25,
+    "hidden_outside_atol_0.125_rtol_0.01": 0,
+    "nonfinite": 0,
+    "cached_tokens": 2176,
+    "pure_decode_steps": 9,
+    "mixed_schedules": [
+      [
+        1,
+        623
+      ]
+    ],
+    "prime_chunks": [
+      1088,
+      1088,
+      326
+    ],
+    "max_prompt_logprob_delta": 0
+  },
+  "graph": {
+    "steps": 16,
+    "hidden_elements": 47104,
+    "max_abs_hidden_delta": 0.25,
+    "hidden_outside_atol_0.125_rtol_0.01": 0,
+    "nonfinite": 0,
+    "cached_tokens": 2176,
+    "pure_decode_steps": 9,
+    "mixed_schedules": [
+      [
+        1,
+        623
+      ]
+    ],
+    "prime_chunks": [
+      1088,
+      1088,
+      326
+    ],
+    "max_prompt_logprob_delta": 0
+  }
+}

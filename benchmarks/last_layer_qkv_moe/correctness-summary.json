@@ -1,0 +1,60 @@
+{
+  "graph": {
+    "kv": {
+      "elements": 16949248,
+      "max_abs": 0.0,
+      "outside": 0,
+      "nonfinite": 0,
+      "rel_rms": 0.0
+    },
+    "hidden": {
+      "elements": 229376,
+      "max_abs": 0.25,
+      "outside": 0,
+      "nonfinite": 0,
+      "rel_rms": 0.0008377148822568503
+    },
+    "logits": {
+      "elements": 27811840,
+      "max_abs": 0.09375,
+      "outside": 0,
+      "nonfinite": 0,
+      "rel_rms": 0.0011911220872102555
+    },
+    "steps": 24,
+    "top1_diff": 0,
+    "top1_margins": [],
+    "non_equal_raw_cache_layers": {},
+    "pruned_forwards": 3
+  },
+  "eager": {
+    "kv": {
+      "elements": 16949248,
+      "max_abs": 0.0,
+      "outside": 0,
+      "nonfinite": 0,
+      "rel_rms": 0.0
+    },
+    "hidden": {
+      "elements": 229376,
+      "max_abs": 0.25,
+      "outside": 0,
+      "nonfinite": 0,
+      "rel_rms": 0.0013331342728974574
+    },
+    "logits": {
+      "elements": 27811840,
+      "max_abs": 0.09375,
+      "outside": 0,
+      "nonfinite": 0,
+      "rel_rms": 0.0017714057717295693
+    },
+    "steps": 24,
+    "top1_diff": 1,
+    "top1_margins": [
+      0.0625
+    ],
+    "non_equal_raw_cache_layers": {},
+    "pruned_forwards": 6
+  }
+}

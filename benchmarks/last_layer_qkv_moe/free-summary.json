@@ -1,0 +1,30 @@
+{
+  "eager": {
+    "total_tokens": 116,
+    "same_tokens": 116,
+    "total_requests": 29,
+    "same_requests": 29,
+    "first_differences": [],
+    "moe_matches_baseline": 113,
+    "joint_matches_moe": 113
+  },
+  "graph": {
+    "total_tokens": 116,
+    "same_tokens": 112,
+    "total_requests": 29,
+    "same_requests": 28,
+    "first_differences": [
+      {
+        "wave": 5,
+        "request": 12,
+        "position": 1,
+        "base": 207,
+        "joint": 198,
+        "baseline_margin": 0.0625,
+        "joint_margin": 0.0
+      }
+    ],
+    "moe_matches_baseline": 116,
+    "joint_matches_moe": 112
+  }
+}
