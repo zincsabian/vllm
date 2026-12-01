@@ -1,0 +1,10 @@
+Columns: sample [sigmoid, routed sum, gated shared, shared add, final norm] BF16 mismatch counts; final norm max absolute error.
+rows-1024-16 [0, 0, 0, 0, 0] norm max 0.0
+rows-1024-4 [0, 0, 0, 0, 0] norm max 0.0
+rows-1024-8 [0, 0, 0, 0, 0] norm max 0.0
+rows-128-1 [0, 0, 0, 0, 0] norm max 0.0
+rows-2048-1 [0, 0, 0, 0, 0] norm max 0.0
+rows-256-1 [0, 0, 0, 0, 0] norm max 0.0
+rows-256-2 [0, 0, 0, 0, 0] norm max 0.0
+rows-512-1 [0, 0, 0, 0, 0] norm max 0.0
+rows-768-3 [0, 0, 0, 0, 0] norm max 0.0

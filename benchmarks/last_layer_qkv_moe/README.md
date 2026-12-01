@@ -2,6 +2,8 @@
 
 在 40 层 Qwen3.5-35B-A3B 的最后一层，同一组选中 token 贯穿 Q/gate 投影、注意力输出和 MoE。N 是本次 forward 的输入行数，M 是需要输出的行数，全量 N 行 KV 仍写入缓存。
 
+在这条联合裁剪路径上继续融合 router、experts、final norm 和 LM head 的结果见 [A100 末层融合组合实测](fusion/README.md)。
+
 ## 端到端结果
 
 - Graph 的 21 个工作点中，联合方案比基线快 17 个，比仅 MoE 快 16 个。相对仅 MoE 的 TTFT 变化中位数为 -0.66%，有 14 个工作点的三轮都更快。每个工作点在这里等权。

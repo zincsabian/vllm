@@ -13,7 +13,7 @@ from statistics import mean, median
 
 def dump_csv(path, rows):
     with path.open("w", newline="") as fd:
-        writer = csv.DictWriter(fd, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(fd, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
