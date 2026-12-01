@@ -135,6 +135,7 @@ from vllm.tokenizers.registry import cached_tokenizer_from_config
 from vllm.utils.flashinfer import has_flashinfer
 
 from ..common.fused_gdn_gated_norm import fused_gdn_gated_rms_norm
+from . import dense_head
 from .ops.fused_allreduce_norm_quant import fused_allreduce_gemma_rms_norm_quant
 from .ops.fused_norm_quant import (
     FP8_DTYPE,
@@ -556,6 +557,33 @@ class Qwen3_5Model(nn.Module, EagleModelMixin):
         self.quant_config = vllm_config.quant_config
 
         self.vocab_size = config.vocab_size
+        extra = vllm_config.additional_config
+        self.dense_head_mode = (
+            extra.get("qwen35_dense_head") if isinstance(extra, dict) else None
+        )
+        if self.dense_head_mode is not None:
+            mc = vllm_config.model_config
+            if self.dense_head_mode not in ("inline", "hoist") or not (
+                config.hidden_size == 2048
+                and config.vocab_size == 248320
+                and mc.dtype == torch.bfloat16
+                and mc.head_dtype in (None, torch.bfloat16)
+                and mc.runner_type == "generate"
+                and self.quant_config is None
+                and vllm_config.lora_config is None
+                and vllm_config.speculative_config is None
+                and vllm_config.kv_transfer_config is None
+                and parallel_config.tensor_parallel_size
+                == parallel_config.pipeline_parallel_size
+                == 1
+                and not envs.VLLM_ENABLE_LAST_LAYER_FFN_PRUNING
+                and not envs.VLLM_ENABLE_LAST_LAYER_QKV_PRUNING
+            ):
+                raise ValueError(
+                    "qwen35_dense_head requires inline or hoist, unpruned TP1/PP1 "
+                    "Qwen3.5 BF16 generation with a 2048 x 248320 head, "
+                    "without quantization, speculative decoding, LoRA or KV transfer."
+                )
 
         self.embed_tokens = VocabParallelEmbedding(
             self.vocab_size,
@@ -667,7 +695,15 @@ class Qwen3_5Model(nn.Module, EagleModelMixin):
             return IntermediateTensors(
                 {"hidden_states": hidden_states, "residual": residual}
             )
-        if self.mlp_output_is_partial:
+        if self.dense_head_mode is not None:
+            # Generation consumes this private FP32 state only through compute_logits.
+            hidden_states = dense_head.prepare(
+                hidden_states,
+                residual,
+                self.norm.variance_epsilon,
+                self.dense_head_mode,
+            )
+        elif self.mlp_output_is_partial:
             # The last layer's MLP/MoE output is an un-reduced TP partial;
             # fuse its all-reduce into the final norm.
             hidden_states, _ = fused_allreduce_gemma_rms_norm(
@@ -830,13 +866,27 @@ class Qwen3_5ForCausalLMBase(
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor | None:
+        if self.model.dense_head_mode is not None:
+            return self._dense_head_logits(hidden_states)
         return self.logits_processor(self.lm_head, hidden_states)
 
     def compute_logits_local(
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor:
+        if self.model.dense_head_mode is not None:
+            return self._dense_head_logits(hidden_states)
         return self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
+
+    def _dense_head_logits(self, state: torch.Tensor) -> torch.Tensor:
+        return dense_head.project(
+            state,
+            self.model.norm.weight,
+            self.lm_head.weight,
+            self.model.norm.variance_epsilon,
+            self.model.dense_head_mode,
+            dense_head.config_for(len(state), self.model.dense_head_mode),
+        )
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         loader = AutoWeightsLoader(self)

@@ -37,3 +37,20 @@ request. Output projection, residual selection and MoE use the same selected
 rows. This path uses the existing FFN pruning eligibility and graph variants.
 The changed GEMM and attention reduction order can affect BF16 values and
 greedy generation at small logit margins.
+
+## Full-vocabulary output head experiment
+
+On the A100 BF16 Qwen3.5-35B-A3B text generation path, set
+`--additional-config '{"qwen35_dense_head":"inline"}'` to compute final Gemma
+RMSNorm and the full LM head in a single projection kernel after the FP32
+residual add. The `hoist` setting computes the row RMS scaling with the
+residual add and fuses the learned scale and BF16 conversion with the full
+projection. Omit this additional configuration to use the native head.
+
+Both variants produce a contiguous BF16 matrix with 248,320 columns for the
+standard vLLM sampler and prompt logprobs worker. The internal model-to-head
+state is FP32. These options target unquantized single-GPU generation without
+row pruning, LoRA, KV transfer or speculative decoding. Start with both
+last-layer pruning switches disabled. See the [benchmark and sampling
+results](https://github.com/zincsabian/vllm/tree/codex/qwen35-tail-fusion-bench/benchmarks/last_layer_qkv_moe/dense_head)
+for the tested CLI settings, workloads, accuracy and latency.
