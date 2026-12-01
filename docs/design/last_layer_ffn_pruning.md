@@ -22,5 +22,8 @@ checkpoints. The final decoder layer gathers hidden and residual rows after the
 attention cache update. Its router, shared expert, and routed experts process
 the selected rows. The model restores the packed layout after the final norm.
 
-Breakable graphs are keyed by the selected row count and captured on a side
-stream. Compare runs by changing only this environment variable.
+Breakable graphs are keyed by the selected row count. For native Qwen3.5 MoE,
+startup captures eligible combinations of prefill token count and 1, 2, 4, 8,
+or 16 output rows on dummy data. A matching graph reads the current packed
+indices from a persistent device buffer. Other output counts use the original
+prefill graph. Dense models use the existing side-stream capture path.

@@ -38,6 +38,7 @@ from vllm.distributed.parallel_state import (
 )
 from vllm.forward_context import BatchDescriptor, set_forward_context
 from vllm.logger import init_logger
+from vllm.model_executor.layers.last_layer_ffn import using_last_layer_ffn_indices
 from vllm.model_executor.models.interfaces import requires_raw_input_tokens
 from vllm.model_executor.offloader.base import get_offloader
 from vllm.platforms import current_platform
@@ -55,6 +56,7 @@ from vllm.v1.worker.gpu.input_batch import (
     InputBuffers,
     set_dummy_context,
 )
+from vllm.v1.worker.gpu.last_layer_ffn import MOE_GRAPH_ROWS
 from vllm.v1.worker.gpu.model_states.interface import ModelState
 from vllm.v1.worker.ubatch_utils import check_ubatch_thresholds, get_num_ubatches
 from vllm.v1.worker.utils import AttentionGroup, clear_layer_kv_caches
@@ -632,7 +634,8 @@ class CudaGraphManager:
                 )
 
                 key_fn = last_layer_ffn_graph_key
-                wrapper_cls = LastLayerFFNGraphWrapper
+                if not self.vllm_config.model_config.is_moe:
+                    wrapper_cls = LastLayerFFNGraphWrapper
             self.breakable_cg_runner = wrapper_cls(
                 model,
                 self.vllm_config,
@@ -688,6 +691,7 @@ class ModelCudaGraphManager(CudaGraphManager):
         use_aux_hidden_state_outputs: bool = False,
         lora_capture_hook: Callable[[int, int, int], None] | None = None,
         progress_bar_desc: str = "Capturing CUDA graphs",
+        moe_ffn_indices: torch.Tensor | None = None,
     ) -> None:
         """Capture CUDA graphs for model forward pass."""
         self.use_aux_hidden_state_outputs = use_aux_hidden_state_outputs
@@ -856,6 +860,20 @@ class ModelCudaGraphManager(CudaGraphManager):
                         model_output = self.run_pw_graph(model, model_inputs)
                     else:
                         model_output = model(**model_inputs)
+
+                    if (
+                        moe_ffn_indices is not None
+                        and desc.cg_mode == CUDAGraphMode.PIECEWISE
+                    ):
+                        # Use the dummy batch and normal capture stream. Capturing a
+                        # hybrid attention graph on a live request can update recurrent
+                        # state in eager breaks before its first replay.
+                        for rows in MOE_GRAPH_ROWS:
+                            if rows <= num_reqs and rows < num_tokens:
+                                with using_last_layer_ffn_indices(
+                                    moe_ffn_indices[:rows]
+                                ):
+                                    self.run_pw_graph(model, model_inputs)
 
                 if cg_mode == CUDAGraphMode.PIECEWISE:
                     # PW CUDA graph (compiled or breakable) internally handles the

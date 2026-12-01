@@ -1215,6 +1215,11 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                         lora_capture_hook=create_lora_capture_hook(
                             self.lora_config, self
                         ),
+                        moe_ffn_indices=self.last_layer_ffn_pruner.moe_capture_indices(
+                            self
+                        )
+                        if self.cudagraph_manager.use_breakable_cg
+                        else None,
                     )
                     self.model_state.capture_inner_cudagraphs(
                         input_buffers,

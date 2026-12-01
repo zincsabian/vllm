@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 logger = init_logger(__name__)
 
+MOE_GRAPH_ROWS = (1, 2, 4, 8, 16)
+
 
 def last_layer_ffn_graph_key(*args: Any, **kwargs: Any) -> int:
     del args, kwargs
@@ -44,20 +46,15 @@ class LastLayerFFNPruner:
         self.batches = 0
         self.skipped_rows = 0
 
-    def prepare(self, runner: "GPUModelRunner", batch, descriptor, dummy, ubatch):
-        if (
-            not self.enabled
-            or dummy
-            or not runner.is_last_pp_rank
-            or ubatch is not None
-            or torch.version.cuda is None
-        ):
-            return None
+    def _supported(self, runner: "GPUModelRunner") -> bool:
         config = runner.vllm_config
         parallel = config.parallel_config
         mm_config = config.model_config.multimodal_config
-        if (
-            not getattr(runner.model, "supports_last_layer_ffn_pruning", False)
+        return not (
+            not self.enabled
+            or not runner.is_last_pp_rank
+            or torch.version.cuda is None
+            or not getattr(runner.model, "supports_last_layer_ffn_pruning", False)
             or runner.is_pooling_model
             or runner.use_aux_hidden_state_outputs
             or (
@@ -81,15 +78,35 @@ class LastLayerFFNPruner:
             or parallel.prefill_context_parallel_size != 1
             or parallel.decode_context_parallel_size != 1
             or parallel.use_ubatching
+            or config.compilation_config.mode != CompilationMode.NONE
+        )
+
+    def moe_capture_indices(self, runner: "GPUModelRunner") -> torch.Tensor | None:
+        if not runner.model_config.is_moe or not self._supported(runner):
+            return None
+        if self.indices is None:
+            self.indices = torch.empty(16, dtype=torch.int64, device=runner.device)
+        torch.arange(16, out=self.indices)
+        return self.indices
+
+    def prepare(self, runner: "GPUModelRunner", batch, descriptor, dummy, ubatch):
+        if (
+            not self.enabled
+            or dummy
+            or ubatch is not None
+            or not self._supported(runner)
             or batch.pcp is not None
             or batch.fast_prefill is not None
-            or config.compilation_config.mode != CompilationMode.NONE
             or descriptor.cg_mode == CUDAGraphMode.FULL
             or (
                 descriptor.cg_mode == CUDAGraphMode.PIECEWISE
                 and (
                     runner.cudagraph_manager is None
                     or not runner.cudagraph_manager.use_breakable_cg
+                    or (
+                        runner.model_config.is_moe
+                        and batch.num_reqs not in MOE_GRAPH_ROWS
+                    )
                 )
             )
             or batch.num_reqs > 16
