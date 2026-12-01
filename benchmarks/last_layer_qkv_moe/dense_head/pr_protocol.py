@@ -59,6 +59,26 @@ class WorkerInfo:
         )
         return info
 
+    def pruning_counts(self):
+        runner = self.model_runner
+        tracker = runner.last_layer_ffn_pruner
+        layer = runner.get_model().language_model.model.layers[-1]
+        return {
+            "selected_qkv": layer.use_selected_attention,
+            "batches": tracker.batches,
+            "skipped_rows": tracker.skipped_rows,
+        }
+
+
+def worker_rpc(method):
+    req = urllib.request.Request(
+        URL + "/collective_rpc",
+        data=json.dumps({"method": method}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.load(resp)["results"][0]
+
 
 def model_args(a):
     config = dict(
@@ -93,7 +113,7 @@ def check_ranks(a):
             rank=rank,
             size=a.ep,
             experts=256 // a.ep,
-            head=a.mode,
+            head="hoist" if a.mode == "hoist" else "native",
             weight=[248320, 2048],
         ), info
 
@@ -150,13 +170,7 @@ def run_http(a):
                 time.sleep(1)
             else:
                 raise TimeoutError("Server did not become healthy")
-            req = urllib.request.Request(
-                URL + "/collective_rpc",
-                data=b'{"method":"head_info"}',
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                assert resp.status == 200
+            worker_rpc("head_info")
             check_ranks(a)
             for n, c, o, w, count, rep in SHORT if a.suite == "short" else LONG:
                 tag = f"http-{n}-{c}-{o}-{w}-{count}-{rep}"
@@ -193,7 +207,20 @@ def run_http(a):
                 ]
                 if o > 1:
                     argv.append("--ignore-eos")
+                if a.ep == 1:
+                    before = worker_rpc("pruning_counts")
                 result = main(parser.parse_args(argv))
+                if a.ep == 1:
+                    after = worker_rpc("pruning_counts")
+                    counts = {
+                        k: after[k] - before[k] for k in ("batches", "skipped_rows")
+                    }
+                    counts["selected_qkv"] = after["selected_qkv"]
+                    result["pruning_including_warmups"] = counts
+                    assert counts["selected_qkv"] == (a.mode == "joint"), counts
+                    assert (counts["skipped_rows"] > 0) == (
+                        a.mode in ("moe", "joint")
+                    ), counts
                 (a.out / (tag + ".json")).write_text(
                     json.dumps(result, allow_nan=False)
                 )
@@ -251,17 +278,21 @@ def run_offline(a):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("suite", choices=["offline", "short", "long"])
-    p.add_argument("mode", choices=["native", "hoist"])
+    p.add_argument("mode", choices=["native", "hoist", "moe", "joint"])
     p.add_argument("out", type=Path)
     p.add_argument("--model", default="/model")
     p.add_argument("--ep", type=int, choices=(1, 2), default=1)
     a = p.parse_args()
+    if a.ep != 1 and a.mode in ("moe", "joint"):
+        p.error(
+            "MoE row pruning currently requires expert and data parallelism disabled"
+        )
     a.out.mkdir(parents=True, exist_ok=True)
     os.environ.update(
         PR_BENCH_OUT=str(a.out.resolve()),
         VLLM_USE_BREAKABLE_CUDAGRAPH="1",
-        VLLM_ENABLE_LAST_LAYER_FFN_PRUNING="0",
-        VLLM_ENABLE_LAST_LAYER_QKV_PRUNING="0",
+        VLLM_ENABLE_LAST_LAYER_FFN_PRUNING=str(int(a.mode in ("moe", "joint"))),
+        VLLM_ENABLE_LAST_LAYER_QKV_PRUNING=str(int(a.mode == "joint")),
     )
     if a.suite == "offline":
         run_offline(a)

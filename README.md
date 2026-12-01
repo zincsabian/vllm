@@ -19,6 +19,10 @@ For events, please visit [vllm.ai/events](https://vllm.ai/events) to join us.
 
 ---
 
+## Qwen3.5 MoE prefill benchmarks on this branch
+
+On a single A100, pruning unused rows in the final attention and MoE of Qwen3.5-35B-A3B reduced mean time to first token by **1.42%** at 2,048 input tokens and concurrency 1, and **2.06%** at 4,096 input tokens and concurrency 4. Each request generated one token using the full vocabulary. The EP=2 measurements cover output-head fusion only. [Benchmark method, per-GPU results and worker counters](benchmarks/last_layer_qkv_moe/dense_head/pr68283/pruning.md)
+
 ## About
 
 vLLM is a fast and easy-to-use library for LLM inference and serving.
