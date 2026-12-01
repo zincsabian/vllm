@@ -1,9 +1,10 @@
 # Last-layer FFN row pruning
 
 `VLLM_ENABLE_LAST_LAYER_FFN_PRUNING=1` skips unused final-layer FFN rows during
-prefill for native dense Qwen3 and eligible dense Transformers-backend causal
-models. The shared causal mixin identifies a fused token-wise GLU FFN in the
-last decoder block; no model-name allowlist is used. Unrecognized layouts retain
+prefill for native dense Qwen3, native Qwen3.5 MoE on NVIDIA GPUs, and eligible
+dense Transformers-backend causal models. The shared causal mixin identifies a
+fused token-wise GLU FFN in the last decoder block; no model-name allowlist is
+used. Unrecognized layouts retain
 the original path. Llama uses the Transformers backend (`--model-impl transformers`). It is
 disabled by default. Attention and KV writes stay intact, weights do not change,
 and the required token outputs stay mathematically equivalent. BF16 GEMM rounding
@@ -14,6 +15,12 @@ decoding, prompt logprobs, pooling, KV transfer, data/context parallelism,
 microbatching, full CUDA graphs, and torch compilation. Prefill batches are
 limited to 16 requests. LoRA, cached prefixes, chunked prefill, and TP/PP stay
 supported; pipeline parallelism prunes only on the last stage.
+
+Native Qwen3.5 MoE supports BF16 text generation with expert parallelism and
+LoRA disabled. Use `--language-model-only` with conditional-generation
+checkpoints. The final decoder layer gathers hidden and residual rows after the
+attention cache update. Its router, shared expert, and routed experts process
+the selected rows. The model restores the packed layout after the final norm.
 
 Breakable graphs are keyed by the selected row count and captured on a side
 stream. Compare runs by changing only this environment variable.

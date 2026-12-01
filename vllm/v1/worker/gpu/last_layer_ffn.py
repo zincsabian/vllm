@@ -55,11 +55,23 @@ class LastLayerFFNPruner:
             return None
         config = runner.vllm_config
         parallel = config.parallel_config
+        mm_config = config.model_config.multimodal_config
         if (
             not getattr(runner.model, "supports_last_layer_ffn_pruning", False)
             or runner.is_pooling_model
             or runner.use_aux_hidden_state_outputs
-            or config.model_config.is_multimodal_model
+            or (
+                mm_config is not None
+                and (not mm_config.language_model_only or mm_config.enable_mm_embeds)
+            )
+            or (
+                config.model_config.is_moe
+                and (
+                    parallel.enable_expert_parallel
+                    or config.lora_config is not None
+                    or config.model_config.dtype != torch.bfloat16
+                )
+            )
             or config.model_config.quantization is not None
             or config.quant_config is not None
             or config.aux_output_config.enabled

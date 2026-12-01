@@ -54,6 +54,10 @@ from vllm.model_executor.layers.fusion.quant_activation import (
     QuantizedActivation,
     get_input_quant_key,
 )
+from vllm.model_executor.layers.last_layer_ffn import (
+    current_last_layer_ffn_indices,
+    restore_pruned_last_ffn,
+)
 from vllm.model_executor.layers.linear import LinearBase
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
@@ -301,6 +305,9 @@ class Qwen3_5DecoderLayer(Qwen3NextDecoderLayer):
         self.layer_type = layer_type
         self.layer_idx = extract_layer_index(prefix)
         is_moe_layer = config.model_type == "qwen3_5_moe_text"
+        self.is_last_moe_layer = is_moe_layer and (
+            self.layer_idx == config.num_hidden_layers - 1
+        )
         self.use_attn_reduce_scatter_for_moe = (
             parallel_config.use_sequence_parallel_moe and is_moe_layer
         )
@@ -455,6 +462,12 @@ class Qwen3_5DecoderLayer(Qwen3NextDecoderLayer):
                     self.attn_layer_scale.to(hidden_states.dtype) + 1
                 )
 
+        if (
+            self.is_last_moe_layer
+            and (indices := current_last_layer_ffn_indices()) is not None
+        ):
+            hidden_states = hidden_states.index_select(0, indices)
+            residual = residual.index_select(0, indices)
         # The MoE router needs the unquantized activation.
         gate_up = self.mlp.gate_up_proj if isinstance(self.mlp, Qwen3NextMLP) else None
         mlp_input, hidden_states, residual = (
@@ -627,6 +640,7 @@ class Qwen3_5Model(nn.Module, EagleModelMixin):
             )
         else:
             hidden_states, _ = self.norm(hidden_states, residual)
+        hidden_states = restore_pruned_last_ffn(hidden_states, full_num_tokens)
         if self.use_sequence_parallel:
             if aux_hidden_states:
                 hidden_size = hidden_states.shape[-1]
@@ -807,6 +821,8 @@ class Qwen3_5ForCausalLM(Qwen3_5ForCausalLMBase):
 
 
 class Qwen3_5MoeForCausalLM(Qwen3_5ForCausalLMBase, QwenNextMixtureOfExperts):
+    supports_last_layer_ffn_pruning = True
+
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__(vllm_config=vllm_config, prefix=prefix)
 
@@ -1040,6 +1056,8 @@ class Qwen3_5_MoeMixtureOfExperts(MixtureOfExperts):
 class Qwen3_5MoeForConditionalGeneration(
     Qwen3_5ForConditionalGeneration, Qwen3_5_MoeMixtureOfExperts
 ):
+    supports_last_layer_ffn_pruning = True
+
     # For MoE LoRA weights loading
     is_3d_moe_weight: ClassVar[bool] = True
 
