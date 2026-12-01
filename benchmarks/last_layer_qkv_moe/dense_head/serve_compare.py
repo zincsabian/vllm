@@ -17,6 +17,14 @@ import aiohttp
 
 
 def cases(suite):
+    if suite == "ep2":
+        return [
+            ("plain_greedy", 128, 1, 64),
+            ("plain_greedy", 512, 8, 32),
+            ("plain_topp", 1024, 8, 128),
+            ("plain_topk_topp", 2048, 16, 32),
+            ("prompt20", 512, 2, 1),
+        ]
     if suite == "prompt_audit":
         return [("prompt20", 1024, 1, 1)]
     if suite == "decode":
@@ -63,6 +71,10 @@ def cases(suite):
 
 
 def params(mode, i):
+    if mode.startswith("plain_"):
+        sampling = params(mode.removeprefix("plain_"), i)
+        sampling.pop("logprobs")
+        return sampling
     if mode == "mixed":
         return params(
             (
@@ -160,7 +172,11 @@ async def run(args, proc, dest):
                 async with sem:
                     start = perf_counter()
                     async with client.post(
-                        url + "/v1/completions", json=payload
+                        url + "/v1/completions",
+                        json=payload,
+                        headers={"X-data-parallel-rank": str(i % 2)}
+                        if args.suite == "ep2"
+                        else None,
                     ) as resp:
                         if resp.status != 200:
                             raise RuntimeError(await resp.text())
@@ -293,6 +309,7 @@ def main():
             "mixed",
             "decode",
             "prompt_audit",
+            "ep2",
         ),
     )
     p.add_argument("variants", nargs="+", choices=("native", "inline", "hoist"))
@@ -357,6 +374,18 @@ def main():
         ]
         if v != "native":
             cmd += ["--additional-config", json.dumps({"qwen35_dense_head": v})]
+        if a.suite == "ep2":
+            cmd += [
+                "--data-parallel-size",
+                "2",
+                "--tensor-parallel-size",
+                "1",
+                "--enable-expert-parallel",
+                "--all2all-backend",
+                "allgather_reducescatter",
+                "--api-server-count",
+                "1",
+            ]
         env = dict(
             os.environ,
             VLLM_SERVER_DEV_MODE="1",
@@ -365,6 +394,8 @@ def main():
             VLLM_ENABLE_LAST_LAYER_QKV_PRUNING="0",
         )
         with (dest / "server.log").open("w") as log:
+            if a.suite == "ep2":
+                env["DENSE_EP_EVIDENCE"] = str(dest.resolve())
             proc = subprocess.Popen(
                 cmd,
                 stdout=log,

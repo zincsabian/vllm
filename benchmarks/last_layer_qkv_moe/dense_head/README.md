@@ -1,5 +1,7 @@
 # 全词表 LM head 融合与 vLLM 原生采样实测
 
+两卡专家并行的原生推理基线、融合策略排名和逐负载延迟见 [EP=2 端到端对照](ep2/README.md)。
+
 2026-12-01，在 A100-SXM4-80GB 上运行 Qwen3.5-35B-A3B BF16，TP=1、PP=1、EP 关闭。三组均关闭上一轮的 QKV 和 MoE 行裁剪。每次 head 调用都产生形状为 `[M, 248320]` 的连续 BF16 logits，然后进入 vLLM 的正常采样或 prompt 打分流程。M 等于本次 vLLM 需要投影的位置数。客户端另外向每个实现请求了两次全部 248,320 项 logprob，并逐 ID 检查返回值。
 
 | 实现 | residual 与 RMSNorm | 全词表投影 |
